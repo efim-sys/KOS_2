@@ -119,6 +119,7 @@ void CGM_sender() {
 struct DeviceInfo {
     String addressStr;
     String name;
+    uint8_t addrType;
     bool isCGM;
     int rssi;                   // добавлен для возможного отображения
 };
@@ -187,8 +188,10 @@ void performScan() {
 
         // Проверяем, является ли устройство CGM по manufacturer data
         bool isCGM = (mData.length() >= 2 && (uint8_t)mData[0] == 0x43 && (uint8_t)mData[1] == 0x47);
+		if (!isCGM)  continue;
 		devices[deviceCount].addressStr = d.getAddress().toString().c_str();
 		devices[deviceCount].name = d.getName().c_str();
+		devices[deviceCount].addrType = d.getAddressType();
 		devices[deviceCount].isCGM = isCGM;
 		devices[deviceCount].rssi = d.getRSSI();
 		deviceCount++;
@@ -268,6 +271,7 @@ void CGM_receiver() {
         String devName = devices[selectedDeviceIdx].name;
         if (devName == "") devName = devices[selectedDeviceIdx].addressStr;
         String devAddressStr = devices[selectedDeviceIdx].addressStr;
+        uint8_t devAddressType = devices[selectedDeviceIdx].addrType;
 
         // После выбора устройства сохраняем его RSSI
         lastRSSI = devices[selectedDeviceIdx].rssi;
@@ -279,8 +283,8 @@ void CGM_receiver() {
         KUI::requestWindowUpdate();
 
         BLEClient* pClient = BLEDevice::createClient();
-        BLEAddress devAddress(devAddressStr.c_str());
-        if (!pClient->connect(devAddress)) {
+        BLEAddress devAddress(devAddressStr.c_str(), devAddressType);
+        if (!pClient->connect(devAddress, devAddressType, 15000)) {
             USBSerial.println("Connection failed");
             delay(2000);
             continue;
