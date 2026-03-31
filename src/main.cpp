@@ -92,7 +92,7 @@ void setup() {
 
 
   apps = {
-    {"CGM", CGM_init, TFT_WHITE}, 
+    {"CGM2", CGM_init, TFT_WHITE}, 
     {"Wolfenstein 3D", &launcher::init, TFT_BLUE},
     {"Flappy bird", &FlappyBird::init, TFT_GREEN},
     {"Doodle jump", &doodle_jump::init, TFT_WHITE}, 

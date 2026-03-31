@@ -172,12 +172,13 @@ void buildDeviceList() {
 
 void performScan() {
     deviceCount = 0;
+	USBSerial.println("Scanning....");
     KUI::window = { KUI::Element(ELEMENT_TEXT, "Scanning for 5 seconds...", NULL, TFT_WHITE, NULL) };
     KUI::requestWindowUpdate();
 
     BLEScan* pScan = BLEDevice::getScan();
     pScan->setActiveScan(true);
-    BLEScanResults* pResults = pScan->start(5, false);
+    BLEScanResults* pResults = pScan->start(10, false);
     int total = pResults->getCount();
 
     for (int i = 0; i < total && deviceCount < MAX_SCAN_DEVICES; i++) {
@@ -186,12 +187,11 @@ void performScan() {
 
         // Проверяем, является ли устройство CGM по manufacturer data
         bool isCGM = (mData.length() >= 2 && (uint8_t)mData[0] == 0x43 && (uint8_t)mData[1] == 0x47);
-
-        devices[deviceCount].addressStr = d.getAddress().toString().c_str();
-        devices[deviceCount].name = d.getName().c_str();
-        devices[deviceCount].isCGM = isCGM;
-        devices[deviceCount].rssi = d.getRSSI();
-        deviceCount++;
+		devices[deviceCount].addressStr = d.getAddress().toString().c_str();
+		devices[deviceCount].name = d.getName().c_str();
+		devices[deviceCount].isCGM = isCGM;
+		devices[deviceCount].rssi = d.getRSSI();
+		deviceCount++;
     }
 
     // Освобождаем память результатов (если требуется)
@@ -274,7 +274,7 @@ void CGM_receiver() {
 
         KUI::activeElement = 0;
         KUI::scrollY = 0;
-
+		USBSerial.println("Connecting....");
         KUI::window = { KUI::Element(ELEMENT_TEXT, "Connecting to " + devName + "...", NULL, TFT_CYAN, NULL) };
         KUI::requestWindowUpdate();
 
@@ -321,7 +321,7 @@ void CGM_receiver() {
 
         pCr->registerForNotify([](BLERemoteCharacteristic* c, uint8_t* d, size_t l, bool n) {
             if (l >= 5 && d[0] == 0x07) {
-                lastSugar = (d[4] * 2) + 20;
+                lastSugar = (d[5]<<8 | d[6])*100/673;
             }
         });
 
