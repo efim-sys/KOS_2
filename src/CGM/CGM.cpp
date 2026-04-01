@@ -283,8 +283,8 @@ void CGM_receiver() {
         KUI::requestWindowUpdate();
 
         BLEClient* pClient = BLEDevice::createClient();
-        BLEAddress devAddress(devAddressStr.c_str(), devAddressType);
-        if (!pClient->connect(devAddress, devAddressType, 15000)) {
+        BLEAddress devAddress(devAddressStr);
+        if (!pClient->connect(devAddress, (esp_ble_addr_type_t) devAddressType, 15000)) {
             USBSerial.println("Connection failed");
             delay(2000);
             continue;
