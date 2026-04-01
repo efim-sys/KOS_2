@@ -217,12 +217,23 @@ void enableNotify(BLERemoteCharacteristic* pRemoteChar) {
 
 KUI::Canvas plot;
 
+uint8_t data_packet[12];
+
+uint32_t last_time = 0;
+
 void set_receiver_active_menu(String devName) {
+    char s_buffer[64];
+
+    snprintf(s_buffer, 64, "d[4-9]:\n%02x %02x %02x %02x %02x %02x", 
+        data_packet[4], data_packet[5], data_packet[6], data_packet[7], data_packet[8], data_packet[9]);
+
     KUI::window = {
         KUI::Element(ELEMENT_TEXT, "Sensor: " + devName, NULL, TFT_CYAN, NULL),
         KUI::Element(ELEMENT_TEXT, "Sugar: " + String(lastSugar) + " mg/dL", NULL, (lastSugar > 180) ? TFT_RED : TFT_GREEN, NULL),
         KUI::Element(ELEMENT_TEXT, "Value: " + String(lastSugar / 18.1, 1) + " mmol/L", NULL, TFT_YELLOW, NULL),
-        KUI::Element(ELEMENT_TEXT, "RSSI: " + String(lastRSSI) + " dBm", NULL, TFT_WHITE, NULL),   // новое поле
+        KUI::Element(ELEMENT_TEXT, "RSSI: " + String(lastRSSI) + " dBm", NULL, TFT_WHITE, NULL), 
+        KUI::Element(ELEMENT_TEXT, String(s_buffer), NULL, TFT_WHITE, NULL), 
+        KUI::Element(ELEMENT_TEXT, "Since last_packet:\n"+String((millis()-last_time) / 1000.0f) + "s", NULL, TFT_PINK, NULL), 
         KUI::Element(ELEMENT_BUTTON, "BACK / DISCONNECT", NULL, TFT_WHITE, [](){ ESP.restart(); }),
         KUI::Element(ELEMENT_SWITCH, "Autosleep", NULL, TFT_GOLD, NULL, &fonts::DejaVu18, &KOS::autoSleep::enable),
     };
@@ -327,6 +338,9 @@ void CGM_receiver() {
             if (l >= 5 && d[0] == 0x07) {
                 lastSugar = (d[5]<<8 | d[6])*100/673;
             }
+
+            memcpy(data_packet, d, max((size_t) 12, l));
+            last_time = millis();
         });
 
         while (pClient->isConnected()) {
