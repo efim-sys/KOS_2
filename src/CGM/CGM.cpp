@@ -19,7 +19,7 @@ static BLEUUID cccdUUID(CCCD_UUID);
 #define LED_PIN 45
 
 // ======================== Общие переменные ========================
-enum { SELECT_NONE = 0, SELECT_SENDER = 1, SELECT_RECEIVER = 2 };
+enum { SELECT_NONE = 0, SELECT_SENDER = 1, SELECT_RECEIVER = 2, SELECT_UNPAIR = 3 };
 int selection = SELECT_NONE;
 SemaphoreHandle_t select_sm = xSemaphoreCreateBinary();
 
@@ -117,8 +117,8 @@ void CGM_sender() {
 #define MAX_SCAN_DEVICES 100   // увеличено для хранения всех устройств
 
 struct DeviceInfo {
-    String addressStr;
-    String name;
+    esp_bd_addr_t mac;
+    char name[32];
     uint8_t addrType;
     bool isCGM;
     int rssi;                   // добавлен для возможного отображения
@@ -158,7 +158,7 @@ void buildDeviceList() {
     } else {
         for (int i = 0; i < deviceCount; i++) {
             String displayName = devices[i].name;
-            if (displayName == "") displayName = devices[i].addressStr;
+            if (displayName == "") displayName = BLEAddress(devices[i].mac).toString();
             if (devices[i].isCGM) {
                 displayName += " [CGM]";
             }
@@ -189,8 +189,10 @@ void performScan() {
         // Проверяем, является ли устройство CGM по manufacturer data
         bool isCGM = (mData.length() >= 2 && (uint8_t)mData[0] == 0x43 && (uint8_t)mData[1] == 0x47);
 		if (!isCGM)  continue;
-		devices[deviceCount].addressStr = d.getAddress().toString().c_str();
-		devices[deviceCount].name = d.getName().c_str();
+
+        memcpy(devices[deviceCount].mac, d.getAddress().getNative(), ESP_BD_ADDR_LEN);
+        strcpy(devices[deviceCount].name, d.getName().c_str());
+
 		devices[deviceCount].addrType = d.getAddressType();
 		devices[deviceCount].isCGM = isCGM;
 		devices[deviceCount].rssi = d.getRSSI();
@@ -215,11 +217,51 @@ void enableNotify(BLERemoteCharacteristic* pRemoteChar) {
     }
 }
 
-KUI::Canvas plot;
-
 uint8_t data_packet[12];
 
 uint32_t last_time = 0;
+
+SemaphoreHandle_t save_device_semaphore = xSemaphoreCreateBinary();  
+
+const char conf_filename[] = "/spiffs/CGM_conf.bin";
+
+void save_device(void *param) {
+    DeviceInfo *device = (DeviceInfo*) param;
+
+    while(true) {
+        xSemaphoreTake(save_device_semaphore, portMAX_DELAY);
+
+        USBSerial.printf("Writing mac: [" ESP_BD_ADDR_STR "]\n", ESP_BD_ADDR_HEX(device->mac));
+
+        FILE* conf_file = fopen(conf_filename, "w");
+        if(!conf_file) {
+            USBSerial.println("Error opening file");
+            return;
+        }
+
+        USBSerial.printf("device->name=[%s]\n", device->name);
+
+        fwrite(device, sizeof(DeviceInfo), 1, conf_file);
+        fclose(conf_file);
+    }
+}
+
+DeviceInfo *read_device() {
+    FILE* conf_file = fopen(conf_filename, "r");
+    if(!conf_file) {
+        USBSerial.println("Error opening file");
+        return NULL;
+    }
+
+    DeviceInfo *device = (DeviceInfo*) malloc(sizeof(DeviceInfo));
+    fread(device, sizeof(DeviceInfo), 1, conf_file);
+
+    fclose(conf_file);
+
+    USBSerial.printf("Reading mac: [" ESP_BD_ADDR_STR "]\n", ESP_BD_ADDR_HEX(device->mac));
+
+    return device;
+}
 
 void set_receiver_active_menu(String devName) {
     char s_buffer[64];
@@ -229,6 +271,9 @@ void set_receiver_active_menu(String devName) {
 
     KUI::window = {
         KUI::Element(ELEMENT_TEXT, "Sensor: " + devName, NULL, TFT_CYAN, NULL),
+        KUI::Element(ELEMENT_BUTTON, "Pair", NULL, TFT_YELLOW, [](){
+            xSemaphoreGive(save_device_semaphore);
+        }),
         KUI::Element(ELEMENT_TEXT, "Sugar: " + String(lastSugar) + " mg/dL", NULL, (lastSugar > 180) ? TFT_RED : TFT_GREEN, NULL),
         KUI::Element(ELEMENT_TEXT, "Value: " + String(lastSugar / 18.1, 1) + " mmol/L", NULL, TFT_YELLOW, NULL),
         KUI::Element(ELEMENT_TEXT, "RSSI: " + String(lastRSSI) + " dBm", NULL, TFT_WHITE, NULL), 
@@ -238,6 +283,38 @@ void set_receiver_active_menu(String devName) {
         KUI::Element(ELEMENT_SWITCH, "Autosleep", NULL, TFT_GOLD, NULL, &fonts::DejaVu18, &KOS::autoSleep::enable),
     };
     KUI::requestWindowUpdate();
+}
+
+DeviceInfo *scan_and_select() {
+    performScan();
+
+    while (true) {
+        if (xSemaphoreTake(xDeviceSelectedSemaphore, 0) == pdTRUE) {
+            if (selectedDeviceIdx >= 0 && selectedDeviceIdx < deviceCount) {
+                // Если выбрано не CGM – выводим предупреждение, но продолжаем
+                if (!devices[selectedDeviceIdx].isCGM) {
+                    USBSerial.println("Warning: Selected device is not a CGM sensor. Attempting to connect anyway...");
+                    KUI::window = { KUI::Element(ELEMENT_TEXT, "Warning: Not a CGM device!\nTrying to connect...", NULL, TFT_RED, NULL) };
+                    KUI::requestWindowUpdate();
+                    delay(2000);
+                    // Не прерываем выполнение, идём на подключение
+                }
+                break;
+            }
+            performScan();
+            continue;
+        }
+        if (xSemaphoreTake(xRescanSemaphore, 0) == pdTRUE) {
+            if (rescanRequested) {
+                rescanRequested = false;
+                performScan();
+            }
+            continue;
+        }
+        delay(100);
+    }
+
+    return &(devices[selectedDeviceIdx]);
 }
 
 void CGM_receiver() {
@@ -251,51 +328,26 @@ void CGM_receiver() {
     BLEDevice::init("S3_CGM_Client");
 
     while (true) {
-        performScan();
+        DeviceInfo *target = read_device();
 
-        while (true) {
-            if (xSemaphoreTake(xDeviceSelectedSemaphore, 0) == pdTRUE) {
-                if (selectedDeviceIdx >= 0 && selectedDeviceIdx < deviceCount) {
-                    // Если выбрано не CGM – выводим предупреждение, но продолжаем
-                    if (!devices[selectedDeviceIdx].isCGM) {
-                        USBSerial.println("Warning: Selected device is not a CGM sensor. Attempting to connect anyway...");
-                        KUI::window = { KUI::Element(ELEMENT_TEXT, "Warning: Not a CGM device!\nTrying to connect...", NULL, TFT_RED, NULL) };
-                        KUI::requestWindowUpdate();
-                        delay(2000);
-                        // Не прерываем выполнение, идём на подключение
-                    }
-                    break;
-                }
-                performScan();
-                continue;
-            }
-            if (xSemaphoreTake(xRescanSemaphore, 0) == pdTRUE) {
-                if (rescanRequested) {
-                    rescanRequested = false;
-                    performScan();
-                }
-                continue;
-            }
-            delay(100);
+        if(!target) {
+            USBSerial.println("not paired -> scanning");
+            target = scan_and_select();
         }
 
-        String devName = devices[selectedDeviceIdx].name;
-        if (devName == "") devName = devices[selectedDeviceIdx].addressStr;
-        String devAddressStr = devices[selectedDeviceIdx].addressStr;
-        uint8_t devAddressType = devices[selectedDeviceIdx].addrType;
+        lastRSSI = target->rssi;
 
-        // После выбора устройства сохраняем его RSSI
-        lastRSSI = devices[selectedDeviceIdx].rssi;
+        xTaskCreate(save_device, "save_device()", 2048, target, 1, NULL);        
 
         KUI::activeElement = 0;
         KUI::scrollY = 0;
 		USBSerial.println("Connecting....");
-        KUI::window = { KUI::Element(ELEMENT_TEXT, "Connecting to " + devName + "...", NULL, TFT_CYAN, NULL) };
+        KUI::window = { KUI::Element(ELEMENT_TEXT, "Connecting to " + String(target->name) + "...", NULL, TFT_CYAN, NULL) };
         KUI::requestWindowUpdate();
 
         BLEClient* pClient = BLEDevice::createClient();
-        BLEAddress devAddress(devAddressStr);
-        if (!pClient->connect(devAddress, (esp_ble_addr_type_t) devAddressType, 15000)) {
+        BLEAddress devAddress(target->mac);
+        if (!pClient->connect(devAddress, (esp_ble_addr_type_t) target->addrType, 15000)) {
             USBSerial.println("Connection failed");
             delay(2000);
             continue;
@@ -344,7 +396,7 @@ void CGM_receiver() {
         });
 
         while (pClient->isConnected()) {
-            set_receiver_active_menu(devName);
+            set_receiver_active_menu(String(target->name));
             delay(1000);
         }
 
@@ -355,22 +407,32 @@ void CGM_receiver() {
 
 // ======================== Главная задача ========================
 void CGM_main(void *arg) {
-    plot.data = KOS::readImageBmp(SPIFFS, "/wall.bmp", (uint32_t*) &plot.width, (uint32_t*) &plot.height);
-    USBSerial.printf("data=%p width = %d height=%d\n\n", plot.data, plot.width, plot.height);
+    while(true) {
+        DeviceInfo *device = read_device();
 
-    KUI::window = {
-        KUI::Element(ELEMENT_BUTTON, "Sender", NULL, TFT_YELLOW, [](){ selection = SELECT_SENDER; xSemaphoreGive(select_sm); }),
-        KUI::Element(ELEMENT_BUTTON, "Receiver", NULL, TFT_GREEN, [](){ selection = SELECT_RECEIVER; xSemaphoreGive(select_sm); }),
-        KUI::Element(ELEMENT_IMAGE, "", &plot, 0, NULL)
-    };
-    KUI::initWindow();
-    KOS::autoSleep::enable = false;
+        KUI::window = {
+            KUI::Element(ELEMENT_BUTTON, "Sender", NULL, TFT_YELLOW, [](){ selection = SELECT_SENDER; xSemaphoreGive(select_sm); }),
+            KUI::Element(ELEMENT_BUTTON, "Receiver", NULL, TFT_GREEN, [](){ selection = SELECT_RECEIVER; xSemaphoreGive(select_sm); }),
+            KUI::Element(ELEMENT_TEXT, (device) ? "Paired with\n"+String(device->name) : "Not paired", NULL, TFT_WHITE, NULL),
+        };
 
-    xSemaphoreTake(select_sm, portMAX_DELAY);
+        if(device) {
+            KUI::window.push_back(KUI::Element(ELEMENT_BUTTON, "Unpair", NULL, TFT_PINK, 
+                [](){ selection = SELECT_UNPAIR; xSemaphoreGive(select_sm); }));
+        }
 
-    switch (selection) {
-        case SELECT_RECEIVER: CGM_receiver(); break;
-        case SELECT_SENDER:   CGM_sender();   break;
+        KUI::initWindow();
+        KOS::autoSleep::enable = false;
+
+        xSemaphoreTake(select_sm, portMAX_DELAY);
+
+        switch (selection) {
+            case SELECT_RECEIVER: CGM_receiver(); break;
+            case SELECT_SENDER:   CGM_sender();   break;
+            case SELECT_UNPAIR:   remove(conf_filename); break;
+        }
+
+        free(device);
     }
 }
 
