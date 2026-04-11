@@ -882,64 +882,65 @@ int start_elf(const char filename[], exp_os* os) {
     uint8_t* buffer;
 
     if(! ram_deploy) {
-    // Открываем файл
-    ctx.file = fopen(filename, "rb");
-    if (!ctx.file) {
-        USBSerial.printf("Failed to open file");
-        return 1;
-    }
-    }
-    else {
-    display.clear(TFT_BLACK);
-
-    while(USBSerial.available() > 0) USBSerial.read();
-
-    if (!psramInit()) {
-        USBSerial.println("PSRAM не найдена! Проверьте настройки сборки.");
-        return 1;
-    }
-
-
-    // 1. Ждем заголовок (8 байт: 4 размер + 4 CRC)
-    while (USBSerial.available() < 8) delay(1);
-    
-    uint32_t expectedSize, expectedCRC;
-    USBSerial.readBytes((char*)&expectedSize, 4);
-    USBSerial.readBytes((char*)&expectedCRC, 4);
-
-    buffer = (uint8_t*)ps_malloc(expectedSize);
-    if (!buffer) { USBSerial.println("PSRAM Full"); return 1; }
-
-    int lineY = 0;
-
-    // 2. Прием данных
-    uint32_t received = 0;
-    while (received < expectedSize) {
-        if (USBSerial.available()) {
-            buffer[received++] = USBSerial.read();
-            if((received % (expectedSize / display.height())) == 0) {
-                display.drawFastHLine(0, lineY++, display.width(), TFT_GREEN);
-            }
+        // Открываем файл
+        ctx.file = fopen(filename, "rb");
+        if (!ctx.file) {
+            USBSerial.printf("Failed to open file");
+            return 1;
         }
     }
+    else {
+        display.clear(TFT_BLACK);
 
-    // 3. Проверка контрольной суммы
-    // Используем встроенную функцию esp_rom_crc32_le
-    uint32_t actualCRC = esp_rom_crc32_le(0, buffer, expectedSize);
-    FILE* vFile;
+        while(USBSerial.available() > 0) USBSerial.read();
 
-    if (actualCRC == expectedCRC) {
-        USBSerial.printf("\n[OK] CRC совпал: 0x%08X\n", actualCRC);
-        vFile = fmemopen(buffer, expectedSize, "r");
-        // Работа с файлом...
-    } else {
-        USBSerial.printf("\n[ERROR] CRC mismatch! Ожидали: 0x%08X, получили: 0x%08X\n", expectedCRC, actualCRC);
-        free(buffer);
+        if (!psramInit()) {
+            USBSerial.println("PSRAM не найдена! Проверьте настройки сборки.");
+            return 1;
+        }
 
-        return 1;
-    }
+        // 1. Ждем заголовок (8 байт: 4 размер + 4 CRC)
+        while (USBSerial.available() < 8) delay(1);
+        
+        uint32_t expectedSize, expectedCRC;
+        USBSerial.readBytes((char*)&expectedSize, 4);
+        USBSerial.readBytes((char*)&expectedCRC, 4);
 
-    ctx.file = vFile;
+        USBSerial.printf("Expected size = %u\n", expectedSize);
+
+        buffer = (uint8_t*)ps_malloc(expectedSize);
+        if (!buffer) { USBSerial.println("PSRAM Full"); return 1; }
+
+        int lineY = 0;
+
+        // 2. Прием данных
+        uint32_t received = 0;
+        while (received < expectedSize) {
+            if (USBSerial.available()) {
+                buffer[received++] = USBSerial.read();
+                if((received % (expectedSize / display.height())) == 0) {
+                    display.drawFastHLine(0, lineY++, display.width(), TFT_GREEN);
+                }
+            }
+        }
+
+        // 3. Проверка контрольной суммы
+        // Используем встроенную функцию esp_rom_crc32_le
+        uint32_t actualCRC = esp_rom_crc32_le(0, buffer, expectedSize);
+        FILE* vFile;
+
+        if (actualCRC == expectedCRC) {
+            USBSerial.printf("\n[OK] CRC совпал: 0x%08X\n", actualCRC);
+            vFile = fmemopen(buffer, expectedSize, "r");
+            // Работа с файлом...
+        } else {
+            USBSerial.printf("\n[ERROR] CRC mismatch! Ожидали: 0x%08X, получили: 0x%08X\n", expectedCRC, actualCRC);
+            free(buffer);
+
+            return 1;
+        }
+
+        ctx.file = vFile;
 
     }
     
@@ -1031,6 +1032,10 @@ extern "C" int printf_wrapper(const char* format, ...) {
     return result;
 }
 
+void setpixel_wrapper(int x, int y, uint16_t color) {
+    display.drawPixel(x, y, color);
+}
+
 namespace launcher {
     #include "export.h"
     
@@ -1078,6 +1083,9 @@ namespace launcher {
         os.ftell = ftell;
         os.rand = esp_random;
         os.fwrite = fwrite;
+
+        os.setpixel = setpixel_wrapper;
+        os.micros = esp_timer_get_time;
 
         for (int i = 0; i < 8; i++) {
             os.pin_num[i] = buttons[i].pin;

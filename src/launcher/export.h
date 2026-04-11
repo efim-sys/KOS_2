@@ -42,4 +42,8 @@ struct exp_os {
     uint32_t (*rand)(void);
 
     size_t	(*fwrite) (const void *__restrict , size_t _size, size_t _n, FILE *);
+
+    void (*setpixel)(int x, int y, uint16_t color);
+
+    int64_t (*micros)();
 };

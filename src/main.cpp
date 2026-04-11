@@ -149,6 +149,9 @@ void loop() {
   
 
   xSemaphoreTake(appSelected, portMAX_DELAY);
+
+  USBSerial.printf("Free SRAM heap: %u bytes\n", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  
   USBSerial.println("App selected!");
   int choosedApp;
 

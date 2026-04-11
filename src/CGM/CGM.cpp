@@ -6,7 +6,8 @@
 #include <BLEServer.h>
 #include <BLE2902.h>
 
-
+#include <inttypes.h>
+#include "time.h"
 
 #define SERVICE_UUID "00001000-1212-efde-1523-785feabcd123"
 #define CHARACTERISTIC_UUID "00001001-1212-efde-1523-785feabcd123"
@@ -92,10 +93,11 @@ void CGM_sender() {
         if (deviceConnected) {
             set_sender_menu();
 
-            uint8_t glucoseByte = (targetMgdl - 20) / 2;
+            int value = targetMgdl * 673 / 100;
+
             uint8_t packet[12] = {
                 0x07, txCounter++, 0x01, 0x01,
-                glucoseByte, 0x07, 0x4A, 0x46, 0x4C, 0x04, 0x1C, 0x48
+                0x00, (value >> 8) & 0xFF, value & 0xFF, 0x46, 0x4C, 0x04, 0x1C, 0x48
             };
 
             digitalWrite(LED_PIN, HIGH);
@@ -263,7 +265,7 @@ DeviceInfo *read_device() {
     return device;
 }
 
-void set_receiver_active_menu(String devName) {
+void set_receiver_active_menu(String devName, KUI::Canvas *graph_canvas) {
     char s_buffer[64];
 
     snprintf(s_buffer, 64, "d[4-9]:\n%02x %02x %02x %02x %02x %02x", 
@@ -275,6 +277,9 @@ void set_receiver_active_menu(String devName) {
             xSemaphoreGive(save_device_semaphore);
         }),
         KUI::Element(ELEMENT_TEXT, "Sugar: " + String(lastSugar) + " mg/dL", NULL, (lastSugar > 180) ? TFT_RED : TFT_GREEN, NULL),
+
+        KUI::Element(ELEMENT_IMAGE, "", graph_canvas, TFT_RED),
+
         KUI::Element(ELEMENT_TEXT, "Value: " + String(lastSugar / 18.1, 1) + " mmol/L", NULL, TFT_YELLOW, NULL),
         KUI::Element(ELEMENT_TEXT, "RSSI: " + String(lastRSSI) + " dBm", NULL, TFT_WHITE, NULL), 
         KUI::Element(ELEMENT_TEXT, String(s_buffer), NULL, TFT_WHITE, NULL), 
@@ -317,7 +322,56 @@ DeviceInfo *scan_and_select() {
     return &(devices[selectedDeviceIdx]);
 }
 
+#define LOG_FOLDER "/sdcard/cgm_logs"
+#define LOG_FILE (LOG_FOLDER "/%04d%02d%02d.tsv")
+
+int append_log(struct tm *timeinfo, int sugar, uint8_t *data) {
+    char filename[256];
+
+    mkdir(LOG_FOLDER, 0775);
+
+    snprintf(filename, sizeof(filename), LOG_FILE, 
+        timeinfo->tm_year+1900, timeinfo->tm_mon+1, timeinfo->tm_mday);
+
+    USBSerial.printf("Log filename = [%s]\n", filename);
+
+    USBSerial.printf("Free SRAM heap: %u bytes\n", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    FILE *log = fopen(filename, "a");
+
+    if(!log) return -USBSerial.printf("Error opening file for append\n");
+
+    fprintf(log, "%llu\t%d\t%02x", mktime(timeinfo), sugar, data[0]);
+
+    for(int i = 1; i < 12; i++) fprintf(log, "_%02x", data[i]);
+
+    fprintf(log, "\n");
+
+    fclose(log);
+
+    return 0;
+}
+
+#include "graph.h"
+
+extern lgfx::LGFX_Sprite graph;
+
 void CGM_receiver() {
+    KUI::Canvas graph_canvas;
+    init_graph(&graph, &graph_canvas);
+
+    // vTaskDelay(portMAX_DELAY);
+
+    KUI::window = {KUI::Element(ELEMENT_TEXT, "Synchronizing\nclock...\n(Connect to Wi-Fi in settings app)", NULL, TFT_WHITE, NULL)};
+    KUI::requestWindowUpdate();
+
+    USBSerial.printf("Free SRAM heap {%s} pre wifi: %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
+    KOS::initRTC(false);
+    KOS::initSD();
+
+    USBSerial.printf("Local time: [%s]\n", KOS::getTimeString_c());
+
     if (xDeviceSelectedSemaphore == NULL) {
         xDeviceSelectedSemaphore = xSemaphoreCreateBinary();
     }
@@ -325,7 +379,12 @@ void CGM_receiver() {
         xRescanSemaphore = xSemaphoreCreateBinary();
     }
 
+
+    USBSerial.printf("Free SRAM heap {%s}: %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
     BLEDevice::init("S3_CGM_Client");
+
+    USBSerial.printf("Free SRAM heap {%s} BLEdevice::init(): %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
     while (true) {
         DeviceInfo *target = read_device();
@@ -393,10 +452,19 @@ void CGM_receiver() {
 
             memcpy(data_packet, d, max((size_t) 12, l));
             last_time = millis();
+
+            struct tm timeinfo;
+            KOS::getTimeinfo(&timeinfo);
+            append_log(&timeinfo, lastSugar, data_packet);
+
+            char filename[256];
+            snprintf(filename, sizeof(filename), LOG_FILE, 
+                timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday);
+            draw_sugar_graph(&graph, filename, 0);
         });
 
         while (pClient->isConnected()) {
-            set_receiver_active_menu(String(target->name));
+            set_receiver_active_menu(String(target->name), &graph_canvas);
             delay(1000);
         }
 
@@ -411,8 +479,8 @@ void CGM_main(void *arg) {
         DeviceInfo *device = read_device();
 
         KUI::window = {
-            KUI::Element(ELEMENT_BUTTON, "Sender", NULL, TFT_YELLOW, [](){ selection = SELECT_SENDER; xSemaphoreGive(select_sm); }),
             KUI::Element(ELEMENT_BUTTON, "Receiver", NULL, TFT_GREEN, [](){ selection = SELECT_RECEIVER; xSemaphoreGive(select_sm); }),
+            KUI::Element(ELEMENT_BUTTON, "Sender", NULL, TFT_YELLOW, [](){ selection = SELECT_SENDER; xSemaphoreGive(select_sm); }),
             KUI::Element(ELEMENT_TEXT, (device) ? "Paired with\n"+String(device->name) : "Not paired", NULL, TFT_WHITE, NULL),
         };
 
@@ -426,6 +494,8 @@ void CGM_main(void *arg) {
 
         xSemaphoreTake(select_sm, portMAX_DELAY);
 
+        USBSerial.printf("Free SRAM heap {%s}: %u bytes\n", __func__, heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
         switch (selection) {
             case SELECT_RECEIVER: CGM_receiver(); break;
             case SELECT_SENDER:   CGM_sender();   break;
@@ -437,5 +507,5 @@ void CGM_main(void *arg) {
 }
 
 void CGM_init() {
-    xTaskCreate(CGM_main, "CGM_app", 65536, NULL, 5, NULL);
+    xTaskCreate(CGM_main, "CGM_app", 32768, NULL, 5, NULL);
 }

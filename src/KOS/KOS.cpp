@@ -59,7 +59,7 @@ namespace KOS {
     }
 
 
-
+    char ntp_server[] = "ntp.ix.ru";
 
     I2C_eeprom eeprom(0x50, I2C_DEVICESIZE_24LC32, &Wire);
     DS3231 extRTC;
@@ -95,7 +95,29 @@ namespace KOS {
       }
     }
 
+    void syncExtRTC(bool disconnect_wifi) {
+        if(!KOS::WiFiConnected()) KOS::initWiFi();
+        while(!KOS::WiFiConnected()) vTaskDelay(100);
 
+        configTime(3600*3, 0, ntp_server);
+
+        struct tm timeinfo;
+
+        getLocalTime(&timeinfo);
+
+        KOS::extRTC.setMonth(timeinfo.tm_mon);
+        KOS::extRTC.setYear(timeinfo.tm_year-100);
+        KOS::extRTC.setHour(timeinfo.tm_hour);
+        KOS::extRTC.setMinute(timeinfo.tm_min);
+        KOS::extRTC.setSecond(timeinfo.tm_sec);
+        KOS::extRTC.setDate(timeinfo.tm_mday);
+        KOS::extRTC.setDoW(timeinfo.tm_wday);
+
+        if(disconnect_wifi) {
+          WiFi.disconnect(true);
+          WiFi.setSleep(true);        
+        }
+    }
 
 
 
@@ -114,7 +136,7 @@ namespace KOS {
 
     namespace autoSleep {
       bool enable = true;
-      int32_t timeout = 60000*2;
+      int32_t timeout = 60'000*2;
       // uint32_t timeout = 10000;
       uint64_t lastButtonPress = 0;
 
@@ -127,9 +149,11 @@ namespace KOS {
         
         USBSerial.println("Going to light sleep now");
         byte dBrightness = display.getBrightness();
-        display.setBrightness(0);
+        display.sleep();
+
         esp_light_sleep_start();
-        display.setBrightness(dBrightness);
+
+        display.wakeup();
         lastButtonPress = millis();
       }
 
@@ -163,8 +187,69 @@ namespace KOS {
       SPIFFS.begin();
     }
 
-    void initRTC() {
-      configTime(3600*3, 0, "ntp.ix.ru");
+    uint8_t timezone = 3;
+
+    void initRTC(bool disconnect_wifi) {
+      if(!KOS::extRTC_IN) {
+        USBSerial.println("Synchronizing internal RTC...");
+        KOS::initWiFi();
+        while(!KOS::WiFiConnected) vTaskDelay(100);
+        configTime(3600*timezone, 0, "ntp.ix.ru");
+
+        struct tm timeinfo;
+        int retry = 0;
+        while (!getLocalTime(&timeinfo) && retry < 10) {
+          delay(1000); // Даем время NTP-клиенту получить пакет
+          retry++;
+        }
+        
+        if(disconnect_wifi) {
+          WiFi.disconnect(true);
+          WiFi.setSleep(true);        
+        }
+      }
+      else if(extRTC.getYear() <= 25) KOS::syncExtRTC(disconnect_wifi);
+    }
+
+    void getExtRTCTimeinfo(struct tm *t) {
+      bool h12, pm, century;
+
+      *t = {
+        .tm_sec   = extRTC.getSecond(),
+        .tm_min   = extRTC.getMinute(),
+        .tm_hour  = extRTC.getHour(h12, pm),
+        .tm_mday  = extRTC.getDate(),
+        .tm_mon   = extRTC.getMonth(century),
+        .tm_year  = extRTC.getYear()+100,
+        .tm_isdst = -1
+      };
+    }
+
+    void getTimeinfo(struct tm *t) {
+      if(extRTC_IN) getExtRTCTimeinfo(t);
+      else getLocalTime(t);
+    }
+
+
+    time_t getExtRTCUnixTime() {
+      bool h12, pm, century;
+
+      struct tm t;
+      getExtRTCTimeinfo(&t);
+      
+      return mktime(&t);
+    }
+
+    time_t getUnixTime() {
+      if(KOS::extRTC_IN) {
+        return getExtRTCUnixTime();
+      }
+      time_t now;
+      time(&now);
+
+      USBSerial.printf("Unix time = %ld", now);
+
+      return now;
     }
 
     String getTimeString() {
@@ -173,6 +258,14 @@ namespace KOS {
       String e = String(asctime(&timeinfo));
       e.trim();
       return e;
+    }
+
+    char* getTimeString_c() {
+      struct tm timeinfo;
+      time_t unix_time = getUnixTime();
+      localtime_r(&unix_time, &timeinfo);
+      
+      return asctime(&timeinfo);
     }
 
 

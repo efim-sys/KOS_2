@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "defines.h"
 
+#include "time.h"
 #include "SPIFFS.h"
 #include "FS.h"
 #include <bits/stdc++.h>
@@ -95,13 +96,21 @@ namespace KOS{
 
     void initSPIFFS();
 
-    void initRTC();
+    void initRTC(bool disconnect_wifi = true);
 
     void initI2C();
 
     void initDisplay();
 
     String getTimeString();
+
+    void getExtRTCTimeinfo(struct tm *t);
+
+    void getTimeinfo(struct tm *t);
+
+    char* getTimeString_c();
+
+    void syncExtRTC(bool disconnect_wifi = true);
 
 
 
