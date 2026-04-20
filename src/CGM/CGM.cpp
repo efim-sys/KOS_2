@@ -20,7 +20,13 @@ static BLEUUID cccdUUID(CCCD_UUID);
 #define LED_PIN 45
 
 // ======================== Общие переменные ========================
-enum { SELECT_NONE = 0, SELECT_SENDER = 1, SELECT_RECEIVER = 2, SELECT_UNPAIR = 3 };
+enum {  SELECT_NONE = 0, 
+        SELECT_SENDER = 1, 
+        SELECT_RECEIVER = 2, 
+        SELECT_UNPAIR = 3,
+        SELECT_RMLOG = 4
+     };
+
 int selection = SELECT_NONE;
 SemaphoreHandle_t select_sm = xSemaphoreCreateBinary();
 
@@ -107,7 +113,7 @@ void CGM_sender() {
 
             delay(200);
             digitalWrite(LED_PIN, LOW);
-            delay(4800);
+            delay(10000 - 200);
         } else {
             KUI::window = { KUI::Element(ELEMENT_TEXT, "Sender is ready...\nWaiting for connection...", NULL, TFT_WHITE, NULL) };
             KUI::requestWindowUpdate();
@@ -352,9 +358,43 @@ int append_log(struct tm *timeinfo, int sugar, uint8_t *data) {
     return 0;
 }
 
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+
+String server_url = "https://ns.c-today.ru/api/v1/entries";
+char api_secret[128];
+
+void sendDataPoint(int mgdlValue, time_t timestamp) {
+    WiFiClientSecure *client = new WiFiClientSecure;
+    if(client) {
+        
+        client->setInsecure(); 
+
+        HTTPClient http;
+        
+        if (http.begin(*client, server_url)) {
+            http.addHeader("Content-Type", "application/json");
+            http.addHeader("api-secret", api_secret); // Ваш токен
+
+            String json = "{\"device\": \"ESP32-S3\", \"type\": \"sgv\", \"sgv\": " + String(mgdlValue) + ", \"date\": " + String((uint64_t) timestamp*1000) + ", \"direction\": \"Flat\"}";
+            USBSerial.println(json);
+            int httpCode = http.POST(json);
+
+            if (httpCode > 0) {
+                USBSerial.printf("[HTTPS] POST... code: %d\n", httpCode);
+            } else {
+                USBSerial.printf("[HTTPS] POST... failed, error: %s\n", http.errorToString(httpCode).c_str());
+            }
+            http.end();
+        }
+        delete client;
+    }
+}
+
 #include "graph.h"
 
 extern lgfx::LGFX_Sprite graph;
+SemaphoreHandle_t graph_drawing_mutex = xSemaphoreCreateBinary();
 
 void CGM_receiver() {
     KUI::Canvas graph_canvas;
@@ -368,6 +408,8 @@ void CGM_receiver() {
     USBSerial.printf("Free SRAM heap {%s} pre wifi: %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
     KOS::initRTC(false);
+    if(!KOS::WiFiConnected()) KOS::initWiFi();
+
     KOS::initSD();
 
     USBSerial.printf("Local time: [%s]\n", KOS::getTimeString_c());
@@ -460,12 +502,20 @@ void CGM_receiver() {
             char filename[256];
             snprintf(filename, sizeof(filename), LOG_FILE, 
                 timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday);
+
+            sendDataPoint(lastSugar, mktime(&timeinfo));
+
+            xSemaphoreTake(graph_drawing_mutex, 200); // block <= 200 ms
             draw_sugar_graph(&graph, filename, 0);
+            xSemaphoreGive(graph_drawing_mutex);
         });
 
         while (pClient->isConnected()) {
+            xSemaphoreTake(graph_drawing_mutex, 200); // block <= 200 ms
             set_receiver_active_menu(String(target->name), &graph_canvas);
-            delay(1000);
+            xSemaphoreGive(graph_drawing_mutex);
+
+            vTaskDelay(1000);
         }
 
         USBSerial.println("Disconnected. Re-scanning...");
@@ -473,8 +523,23 @@ void CGM_receiver() {
     }
 }
 
+void rm_log() {
+    KOS::initRTC();
+
+    struct tm timeinfo;
+    KOS::getTimeinfo(&timeinfo);
+
+    char filename[256];
+    snprintf(filename, sizeof(filename), LOG_FILE, 
+        timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday);
+    
+    remove(filename);
+}
+
 // ======================== Главная задача ========================
 void CGM_main(void *arg) {
+    KOS::initSD();
+    
     while(true) {
         DeviceInfo *device = read_device();
 
@@ -488,6 +553,8 @@ void CGM_main(void *arg) {
             KUI::window.push_back(KUI::Element(ELEMENT_BUTTON, "Unpair", NULL, TFT_PINK, 
                 [](){ selection = SELECT_UNPAIR; xSemaphoreGive(select_sm); }));
         }
+        KUI::window.push_back(KUI::Element(ELEMENT_BUTTON, "Remove today's log", NULL, TFT_RED, 
+                [](){ selection = SELECT_RMLOG; xSemaphoreGive(select_sm); }));
 
         KUI::initWindow();
         KOS::autoSleep::enable = false;
@@ -500,6 +567,7 @@ void CGM_main(void *arg) {
             case SELECT_RECEIVER: CGM_receiver(); break;
             case SELECT_SENDER:   CGM_sender();   break;
             case SELECT_UNPAIR:   remove(conf_filename); break;
+            case SELECT_RMLOG:    rm_log(); break;
         }
 
         free(device);
@@ -507,5 +575,5 @@ void CGM_main(void *arg) {
 }
 
 void CGM_init() {
-    xTaskCreate(CGM_main, "CGM_app", 32768, NULL, 5, NULL);
+    xTaskCreate(CGM_main, "CGM_app", 16384, NULL, 5, NULL);
 }
