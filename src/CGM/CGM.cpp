@@ -37,6 +37,9 @@ BLECharacteristic *pCharacteristic;
 bool deviceConnected = false;
 uint8_t txCounter = 0xB9;
 
+int send_period[] = {5, 15, 60, 120, 180};
+int period_id = 1;
+
 void set_sender_menu() {
     KUI::window = {
         KUI::Element(ELEMENT_TEXT, "Sender is ready...\nWaiting for connection...", NULL, TFT_WHITE, NULL),
@@ -44,6 +47,13 @@ void set_sender_menu() {
         KUI::Element(ELEMENT_TEXT, "Sugar=" + String(targetMgdl) + "mg/dL", NULL, TFT_GREEN, NULL),
         KUI::Element(ELEMENT_BUTTON, "+", NULL, TFT_GREEN, [](){ targetMgdl++; set_sender_menu(); }),
         KUI::Element(ELEMENT_BUTTON, "-", NULL, TFT_RED, [](){ targetMgdl--; set_sender_menu(); }),
+        KUI::Element(ELEMENT_BUTTON, "Period: "+String(send_period[period_id])+" sec", NULL, TFT_MAGENTA, []()
+        {
+            period_id++; 
+            period_id %= sizeof(send_period)/sizeof(int);
+
+            set_sender_menu();
+        }),
         KUI::Element(ELEMENT_SWITCH, "Autosleep", NULL, TFT_GOLD, NULL, &fonts::DejaVu18, &KOS::autoSleep::enable)
     };
     KUI::requestWindowUpdate();
@@ -113,7 +123,8 @@ void CGM_sender() {
 
             delay(200);
             digitalWrite(LED_PIN, LOW);
-            delay(10000 - 200);
+            delay(send_period[period_id]*1000 - 200);
+
         } else {
             KUI::window = { KUI::Element(ELEMENT_TEXT, "Sender is ready...\nWaiting for connection...", NULL, TFT_WHITE, NULL) };
             KUI::requestWindowUpdate();
@@ -362,9 +373,22 @@ int append_log(struct tm *timeinfo, int sugar, uint8_t *data) {
 #include <HTTPClient.h>
 
 String server_url = "https://ns.c-today.ru/api/v1/entries";
+const char token_filename[] = "/sdcard/nightscout.token";
 char api_secret[128];
 
 void sendDataPoint(int mgdlValue, time_t timestamp) {
+    FILE *secret_file = fopen(token_filename, "r");
+
+    if(!secret_file) {
+        USBSerial.printf("[!] Положите nightscout api token в %s\n", token_filename);
+        return;
+    }
+
+    fscanf(secret_file, "%s", api_secret);
+    fclose(secret_file);
+
+    USBSerial.printf("Reading token: [%s]\n", api_secret);
+
     WiFiClientSecure *client = new WiFiClientSecure;
     if(client) {
         
@@ -377,11 +401,11 @@ void sendDataPoint(int mgdlValue, time_t timestamp) {
             http.addHeader("api-secret", api_secret); // Ваш токен
 
             String json = "{\"device\": \"ESP32-S3\", \"type\": \"sgv\", \"sgv\": " + String(mgdlValue) + ", \"date\": " + String((uint64_t) timestamp*1000) + ", \"direction\": \"Flat\"}";
-            USBSerial.println(json);
+            // USBSerial.println(json);
             int httpCode = http.POST(json);
 
             if (httpCode > 0) {
-                USBSerial.printf("[HTTPS] POST... code: %d\n", httpCode);
+                // USBSerial.printf("[HTTPS] POST... code: %d\n", httpCode);
             } else {
                 USBSerial.printf("[HTTPS] POST... failed, error: %s\n", http.errorToString(httpCode).c_str());
             }
@@ -410,9 +434,8 @@ void CGM_receiver() {
     KOS::initRTC(false);
     if(!KOS::WiFiConnected()) KOS::initWiFi();
 
-    KOS::initSD();
-
-    USBSerial.printf("Local time: [%s]\n", KOS::getTimeString_c());
+    // KOS::initSD();
+    USBSerial.printf("Local time: [%s] = [%d]\n", KOS::getTimeString_c(), KOS::getUnixTime());
 
     if (xDeviceSelectedSemaphore == NULL) {
         xDeviceSelectedSemaphore = xSemaphoreCreateBinary();

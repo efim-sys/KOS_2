@@ -110,6 +110,10 @@ namespace KOS{
 
     char* getTimeString_c();
 
+    time_t getUnixTime();
+
+    time_t getExtRTCUnixTime();
+
     void syncExtRTC(bool disconnect_wifi = true);
 
 

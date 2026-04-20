@@ -190,11 +190,12 @@ namespace KOS {
     uint8_t timezone = 3;
 
     void initRTC(bool disconnect_wifi) {
+      configTime(3600*timezone, 0, "ntp.ix.ru");
       if(!KOS::extRTC_IN) {
         USBSerial.println("Synchronizing internal RTC...");
         KOS::initWiFi();
         while(!KOS::WiFiConnected) vTaskDelay(100);
-        configTime(3600*timezone, 0, "ntp.ix.ru");
+        // configTime(3600*timezone, 0, "ntp.ix.ru");
 
         struct tm timeinfo;
         int retry = 0;
@@ -212,17 +213,9 @@ namespace KOS {
     }
 
     void getExtRTCTimeinfo(struct tm *t) {
-      bool h12, pm, century;
-
-      *t = {
-        .tm_sec   = extRTC.getSecond(),
-        .tm_min   = extRTC.getMinute(),
-        .tm_hour  = extRTC.getHour(h12, pm),
-        .tm_mday  = extRTC.getDate(),
-        .tm_mon   = extRTC.getMonth(century),
-        .tm_year  = extRTC.getYear()+100,
-        .tm_isdst = -1
-      };
+      
+      time_t now = getExtRTCUnixTime();
+      localtime_r(&now, t);
     }
 
     void getTimeinfo(struct tm *t) {
@@ -234,10 +227,20 @@ namespace KOS {
     time_t getExtRTCUnixTime() {
       bool h12, pm, century;
 
-      struct tm t;
-      getExtRTCTimeinfo(&t);
+      struct tm tmp = {
+        .tm_sec   = extRTC.getSecond(),
+        .tm_min   = extRTC.getMinute(),
+        .tm_hour  = extRTC.getHour(h12, pm),
+        .tm_mday  = extRTC.getDate(),
+        .tm_mon   = extRTC.getMonth(century),
+        .tm_year  = extRTC.getYear()+100,
+        .tm_isdst = -1
+      };
       
-      return mktime(&t);
+      time_t now = mktime(&tmp);
+
+      USBSerial.printf("ext. unix-time = [%lld]\n", now);
+      return now;
     }
 
     time_t getUnixTime() {

@@ -73,7 +73,7 @@ void draw_graph(lgfx::LGFX_Sprite *graph, struct Graph_Point_t points[], size_t 
     for(size_t i = 0; i < n; i++) {
         if(i > 0) graph -> drawSmoothLine(pts[i-1].x, pts[i-1].y, pts[i].x, pts[i].y, line_color);
 
-        graph->drawCircle(pts[i].x, pts[i].y, 2, TFT_CYAN);
+        // graph->drawCircle(pts[i].x, pts[i].y, 2, TFT_CYAN);
     }
 
     free(pts);
