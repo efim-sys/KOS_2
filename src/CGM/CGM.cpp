@@ -67,6 +67,7 @@ void CGM_sender() {
     uint32_t randNum = esp_random();
     snprintf(sn, sizeof(sn), "SN%010u", (unsigned int)randNum);
     BLEDevice::init(sn);
+    BLEDevice::setPower(ESP_PWR_LVL_N24);
     USBSerial.printf("Device started with SN: %s\n", sn);
 
     BLEServer *pServer = BLEDevice::createServer();
@@ -181,6 +182,7 @@ void buildDeviceList() {
             if (devices[i].isCGM) {
                 displayName += " [CGM]";
             }
+            displayName = "RSSI="+String(devices[i].rssi);
             // Цвет: зелёный для CGM, белый для остальных
             uint16_t btnColor = devices[i].isCGM ? TFT_GREEN : TFT_WHITE;
             KUI::window.push_back(KUI::Element(ELEMENT_BUTTON, displayName, NULL, btnColor, onDeviceSelect));
@@ -420,6 +422,19 @@ void sendDataPoint(int mgdlValue, time_t timestamp) {
 extern lgfx::LGFX_Sprite graph;
 SemaphoreHandle_t graph_drawing_mutex = xSemaphoreCreateBinary();
 
+void checkPower() {
+    // Получаем мощность для режима соединения (DEFAULT)
+    int pwr_default = esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_DEFAULT);
+    // Получаем мощность для режима сканирования (SCAN)
+    int pwr_scan = esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_SCAN);
+
+    USBSerial.print("Текущая мощность (Default): ");
+    USBSerial.println(pwr_default); 
+    USBSerial.print("Текущая мощность (Scan): ");
+    USBSerial.println(pwr_scan);
+}
+
+
 void CGM_receiver() {
     KUI::Canvas graph_canvas;
     init_graph(&graph, &graph_canvas);
@@ -449,6 +464,14 @@ void CGM_receiver() {
 
     BLEDevice::init("S3_CGM_Client");
 
+    esp_power_level_t pl = ESP_PWR_LVL_P9;
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, pl);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, pl);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, pl);
+
+    vTaskDelay(1000);    // Нужно подождать установку мощности
+    checkPower();
+
     USBSerial.printf("Free SRAM heap {%s} BLEdevice::init(): %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
     while (true) {
@@ -458,6 +481,7 @@ void CGM_receiver() {
             USBSerial.println("not paired -> scanning");
             target = scan_and_select();
         }
+
 
         lastRSSI = target->rssi;
 
