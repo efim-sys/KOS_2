@@ -30,6 +30,8 @@ enum {  SELECT_NONE = 0,
 int selection = SELECT_NONE;
 SemaphoreHandle_t select_sm = xSemaphoreCreateBinary();
 
+bool use_ns = true;
+
 int targetMgdl = 126;   // для Sender
 
 // ======================== Sender ========================
@@ -144,7 +146,7 @@ struct DeviceInfo {
     int rssi;                   // добавлен для возможного отображения
 };
 
-DeviceInfo devices[MAX_SCAN_DEVICES];
+DeviceInfo ble_devices[MAX_SCAN_DEVICES];
 int deviceCount = 0;            // переименовано вместо cgmCount
 
 SemaphoreHandle_t xDeviceSelectedSemaphore = NULL;
@@ -177,14 +179,14 @@ void buildDeviceList() {
         KUI::window.push_back(KUI::Element(ELEMENT_TEXT, "No devices found", NULL, TFT_RED, NULL));
     } else {
         for (int i = 0; i < deviceCount; i++) {
-            String displayName = devices[i].name;
-            if (displayName == "") displayName = BLEAddress(devices[i].mac).toString();
-            if (devices[i].isCGM) {
+            String displayName = ble_devices[i].name;
+            if (displayName == "") displayName = BLEAddress(ble_devices[i].mac).toString();
+            if (ble_devices[i].isCGM) {
                 displayName += " [CGM]";
             }
-            displayName = "RSSI="+String(devices[i].rssi);
+            displayName = "RSSI="+String(ble_devices[i].rssi);
             // Цвет: зелёный для CGM, белый для остальных
-            uint16_t btnColor = devices[i].isCGM ? TFT_GREEN : TFT_WHITE;
+            uint16_t btnColor = ble_devices[i].isCGM ? TFT_GREEN : TFT_WHITE;
             KUI::window.push_back(KUI::Element(ELEMENT_BUTTON, displayName, NULL, btnColor, onDeviceSelect));
         }
     }
@@ -196,6 +198,7 @@ void performScan() {
     deviceCount = 0;
 	USBSerial.println("Scanning....");
     KUI::window = { KUI::Element(ELEMENT_TEXT, "Scanning for 5 seconds...", NULL, TFT_WHITE, NULL) };
+    KUI::scrollY = 0;
     KUI::requestWindowUpdate();
 
     BLEScan* pScan = BLEDevice::getScan();
@@ -211,17 +214,15 @@ void performScan() {
         bool isCGM = (mData.length() >= 2 && (uint8_t)mData[0] == 0x43 && (uint8_t)mData[1] == 0x47);
 		if (!isCGM)  continue;
 
-        memcpy(devices[deviceCount].mac, d.getAddress().getNative(), ESP_BD_ADDR_LEN);
-        strcpy(devices[deviceCount].name, d.getName().c_str());
+        memcpy(ble_devices[deviceCount].mac, d.getAddress().getNative(), ESP_BD_ADDR_LEN);
+        strcpy(ble_devices[deviceCount].name, d.getName().c_str());
 
-		devices[deviceCount].addrType = d.getAddressType();
-		devices[deviceCount].isCGM = isCGM;
-		devices[deviceCount].rssi = d.getRSSI();
+		ble_devices[deviceCount].addrType = d.getAddressType();
+		ble_devices[deviceCount].isCGM = isCGM;
+		ble_devices[deviceCount].rssi = d.getRSSI();
 		deviceCount++;
     }
 
-    // Освобождаем память результатов (если требуется)
-    // delete pResults;
     buildDeviceList();
 }
 
@@ -316,7 +317,7 @@ DeviceInfo *scan_and_select() {
         if (xSemaphoreTake(xDeviceSelectedSemaphore, 0) == pdTRUE) {
             if (selectedDeviceIdx >= 0 && selectedDeviceIdx < deviceCount) {
                 // Если выбрано не CGM – выводим предупреждение, но продолжаем
-                if (!devices[selectedDeviceIdx].isCGM) {
+                if (!ble_devices[selectedDeviceIdx].isCGM) {
                     USBSerial.println("Warning: Selected device is not a CGM sensor. Attempting to connect anyway...");
                     KUI::window = { KUI::Element(ELEMENT_TEXT, "Warning: Not a CGM device!\nTrying to connect...", NULL, TFT_RED, NULL) };
                     KUI::requestWindowUpdate();
@@ -338,7 +339,7 @@ DeviceInfo *scan_and_select() {
         delay(100);
     }
 
-    return &(devices[selectedDeviceIdx]);
+    return &(ble_devices[selectedDeviceIdx]);
 }
 
 #define LOG_FOLDER "/sdcard/cgm_logs"
@@ -474,6 +475,8 @@ void CGM_receiver() {
 
     USBSerial.printf("Free SRAM heap {%s} BLEdevice::init(): %u bytes\n", __func__,heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
+    BLEClient* pClient = BLEDevice::createClient();
+
     while (true) {
         DeviceInfo *target = read_device();
 
@@ -483,7 +486,7 @@ void CGM_receiver() {
         }
 
 
-        lastRSSI = target->rssi;
+        lastRSSI = 404;
 
         xTaskCreate(save_device, "save_device()", 2048, target, 1, NULL);        
 
@@ -493,11 +496,27 @@ void CGM_receiver() {
         KUI::window = { KUI::Element(ELEMENT_TEXT, "Connecting to " + String(target->name) + "...", NULL, TFT_CYAN, NULL) };
         KUI::requestWindowUpdate();
 
-        BLEClient* pClient = BLEDevice::createClient();
+        
         BLEAddress devAddress(target->mac);
         if (!pClient->connect(devAddress, (esp_ble_addr_type_t) target->addrType, 15000)) {
             USBSerial.println("Connection failed");
             delay(2000);
+            continue;
+        }
+
+        const int max_attempt = 20;
+        int attempt = 0;
+
+        while(attempt < max_attempt) {
+            if(pClient -> isConnected()) break;
+            attempt++;
+            delay(100);
+        }
+
+        if(attempt >= max_attempt) {
+            USBSerial.println("Connection error. Trying again...");
+            pClient->disconnect();
+            delay(500);    //  Время на отключение и очистку
             continue;
         }
 
@@ -509,6 +528,7 @@ void CGM_receiver() {
             continue;
         }
 
+
         BLERemoteCharacteristic* pCr = pSvc->getCharacteristic(charUUID);
         if (!pCr || !pCr->canNotify()) {
             USBSerial.println("Characteristic not suitable for notify");
@@ -516,6 +536,7 @@ void CGM_receiver() {
             delay(2000);
             continue;
         }
+
 
         enableNotify(pCr);
 
@@ -534,6 +555,7 @@ void CGM_receiver() {
             USBSerial.println("Service Changed characteristic not found or cannot notify");
         }
 
+
         pCr->registerForNotify([](BLERemoteCharacteristic* c, uint8_t* d, size_t l, bool n) {
             if (l >= 5 && d[0] == 0x07) {
                 lastSugar = (d[5]<<8 | d[6])*100/673;
@@ -550,14 +572,16 @@ void CGM_receiver() {
             snprintf(filename, sizeof(filename), LOG_FILE, 
                 timeinfo.tm_year+1900, timeinfo.tm_mon+1, timeinfo.tm_mday);
 
-            sendDataPoint(lastSugar, mktime(&timeinfo));
+            if(use_ns) sendDataPoint(lastSugar, mktime(&timeinfo));
 
             xSemaphoreTake(graph_drawing_mutex, 200); // block <= 200 ms
             draw_sugar_graph(&graph, filename, 0);
             xSemaphoreGive(graph_drawing_mutex);
         });
 
+
         while (pClient->isConnected()) {
+            lastRSSI = pClient->getRssi();
             xSemaphoreTake(graph_drawing_mutex, 200); // block <= 200 ms
             set_receiver_active_menu(String(target->name), &graph_canvas);
             xSemaphoreGive(graph_drawing_mutex);

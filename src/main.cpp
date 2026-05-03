@@ -61,14 +61,15 @@ void setup() {
     #endif
     
     USB.begin();
-
     
-
+    USBSerial.enableReboot(true);
+    USBSerial.begin();
+   
+  #else
+    USBSerial.setTxBufferSize(8192);
   #endif
-
-  USBSerial.setTxBufferSize(8192);
-
-  USBSerial.begin();
+  
+  
 
   if(digitalRead(16)) {
     pinMode(1, OUTPUT);

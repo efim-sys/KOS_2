@@ -1,6 +1,6 @@
 #define KOROBOCHKA3
 #define IPS169
-#define DEBUG_MODE
+// #define DEBUG_MODE   // UBS-JTAG
 
 
 #ifdef KOROBOCHKA3
