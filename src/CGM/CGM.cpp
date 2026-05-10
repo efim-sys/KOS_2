@@ -18,6 +18,7 @@ static BLEUUID charUUID(CHARACTERISTIC_UUID);
 static BLEUUID cccdUUID(CCCD_UUID);
 
 #define LED_PIN 45
+int     packet_sz = 12;
 
 // ======================== Общие переменные ========================
 enum {  SELECT_NONE = 0, 
@@ -114,13 +115,13 @@ void CGM_sender() {
 
             int value = targetMgdl * 673 / 100;
 
-            uint8_t packet[12] = {
+            uint8_t packet[18] = {
                 0x07, txCounter++, 0x01, 0x01,
                 0x00, (value >> 8) & 0xFF, value & 0xFF, 0x46, 0x4C, 0x04, 0x1C, 0x48
             };
 
             digitalWrite(LED_PIN, HIGH);
-            pCharacteristic->setValue(packet, 12);
+            pCharacteristic->setValue(packet, sizeof(packet));
             pCharacteristic->notify();
             USBSerial.printf("Data sent! Counter: %02X\n", packet[1]);
 
@@ -239,7 +240,7 @@ void enableNotify(BLERemoteCharacteristic* pRemoteChar) {
     }
 }
 
-uint8_t data_packet[12];
+uint8_t data_packet[64];
 
 uint32_t last_time = 0;
 
@@ -363,7 +364,7 @@ int append_log(struct tm *timeinfo, int sugar, uint8_t *data) {
 
     fprintf(log, "%llu\t%d\t%02x", mktime(timeinfo), sugar, data[0]);
 
-    for(int i = 1; i < 12; i++) fprintf(log, "_%02x", data[i]);
+    for(int i = 1; i < packet_sz; i++) fprintf(log, "_%02x", data[i]);
 
     fprintf(log, "\n");
 
@@ -561,7 +562,10 @@ void CGM_receiver() {
                 lastSugar = (d[5]<<8 | d[6])*100/673;
             }
 
-            memcpy(data_packet, d, max((size_t) 12, l));
+            packet_sz = l;
+            USBSerial.printf("New packet_sz = %d\n", packet_sz);
+
+            memcpy(data_packet, d, min((size_t) sizeof(data_packet), (size_t) packet_sz));
             last_time = millis();
 
             struct tm timeinfo;
