@@ -1046,6 +1046,8 @@ namespace launcher {
     }
 
     void main(void * p) {
+        const char* binary_filename = (const char*) p;
+
         printf_wrapper("APPLAUNCER launching now!!!\n");
 
         
@@ -1096,7 +1098,7 @@ namespace launcher {
 
         KOS::initSD();
 
-        int ret  = start_elf("/spiffs/program.elf", &os);
+        int ret  = start_elf(binary_filename, &os);
 
         for(int i = 0; i < 10; i ++) {
             USBSerial.printf("ОНО завершилось с кодом: %d\n", ret);
@@ -1105,7 +1107,7 @@ namespace launcher {
         vTaskDelay(portMAX_DELAY);
     }
 
-    void init() {
-        xTaskCreatePinnedToCore(main, "BIN launcher", 65536, NULL, 1, NULL, 1);
+    void init(const char* bin_filename) {
+        xTaskCreatePinnedToCore(main, "BIN launcher", 65536, (void*) bin_filename, 1, NULL, 1);
     }
 }

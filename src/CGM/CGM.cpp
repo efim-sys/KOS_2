@@ -9,6 +9,8 @@
 #include <inttypes.h>
 #include "time.h"
 
+#include "sensor_functions.h"
+
 #define SERVICE_UUID "00001000-1212-efde-1523-785feabcd123"
 #define CHARACTERISTIC_UUID "00001001-1212-efde-1523-785feabcd123"
 #define CCCD_UUID "00002902-0000-1000-8000-00805f9b34fb"
@@ -30,6 +32,8 @@ enum {  SELECT_NONE = 0,
 
 int selection = SELECT_NONE;
 SemaphoreHandle_t select_sm = xSemaphoreCreateBinary();
+
+int (*unpack_function)(uint8_t *d) = unpack_poctech;
 
 bool use_ns = true;
 
@@ -559,7 +563,7 @@ void CGM_receiver() {
 
         pCr->registerForNotify([](BLERemoteCharacteristic* c, uint8_t* d, size_t l, bool n) {
             if (l >= 5 && d[0] == 0x07) {
-                lastSugar = (d[5]<<8 | d[6])*100/673;
+                lastSugar = unpack_function(d);
             }
 
             packet_sz = l;
@@ -582,7 +586,6 @@ void CGM_receiver() {
             draw_sugar_graph(&graph, filename, 0);
             xSemaphoreGive(graph_drawing_mutex);
         });
-
 
         while (pClient->isConnected()) {
             lastRSSI = pClient->getRssi();

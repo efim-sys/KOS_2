@@ -94,7 +94,8 @@ void setup() {
 
   apps = {
     {"CGM2", CGM_init, TFT_WHITE}, 
-    {"Wolfenstein 3D", &launcher::init, TFT_BLUE},
+    {"Wolfenstein 3D", [](){launcher::init("/spiffs/program.elf");}, TFT_BLUE},
+    // {"Mandelbrot set", [](){launcher::init("/spiffs/mand.elf");}, TFT_PINK},
     {"Flappy bird", &FlappyBird::init, TFT_GREEN},
     {"Doodle jump", &doodle_jump::init, TFT_WHITE}, 
     #ifdef IPS169
