@@ -23,6 +23,9 @@ build:
 upload:
 	. venv/bin/activate && pio run --target upload --upload-port $(DEVICE)
 
+fsupload:
+	. venv/bin/activate && pio run --target uploadfs
+
 monitor:
 	@stty -F $(DEVICE) 115200 raw -echo -echoe -echok icanon min 1 time 2
 	@cat $(DEVICE)
