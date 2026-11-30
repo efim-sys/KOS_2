@@ -2,7 +2,6 @@
 #define IPS169
 // #define DEBUG_MODE   // UBS-JTAG
 
-
 #ifdef KOROBOCHKA3
 #define LED_BUILTIN 45
 #else

@@ -94,6 +94,7 @@ void setup() {
 
   apps = {
     {"CGM2", CGM_init, TFT_WHITE}, 
+    {"Lunar lander", [](){launcher::init("/spiffs/moonlander.elf");}, TFT_ORANGE},
     {"Wolfenstein 3D", [](){launcher::init("/spiffs/program.elf");}, TFT_BLUE},
     {"Sand tetris", [](){launcher::init("/spiffs/sandtetris.elf");}, TFT_PINK},
     {"Flappy bird", &FlappyBird::init, TFT_GREEN},
@@ -111,7 +112,7 @@ void setup() {
     // {"BLUETOOTH moudse", &BLE_MOUSE::init, TFT_PINK},
     {"WeChat", &WeChat::init, TFT_PURPLE},
     {"DooM", &doom::init, TFT_RED},
-    // {"Robot", &robot_control::init, NULL},
+    {"Robot", &robot_control::init, NULL},
     {"CardReader mode", &cardReader::init, TFT_SKYBLUE},
     {"TV remote", &TVremote::init, TFT_MAROON},
     

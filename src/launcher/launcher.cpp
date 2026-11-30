@@ -1089,6 +1089,8 @@ namespace launcher {
         os.setpixel = setpixel_wrapper;
         os.micros = esp_timer_get_time;
 
+        os.snprintf = snprintf;
+
         for (int i = 0; i < 8; i++) {
             os.pin_num[i] = buttons[i].pin;
         }

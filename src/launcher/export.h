@@ -46,4 +46,6 @@ struct exp_os {
     void (*setpixel)(int x, int y, uint16_t color);
 
     int64_t (*micros)();
+
+    int (*snprintf)(char * buffer, size_t sz, const char *format, ...);
 };

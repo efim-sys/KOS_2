@@ -123,7 +123,9 @@ namespace KUI {
         bool wifi_connected = WiFi.status()==WL_CONNECTED;
         canvas.drawBitmap(centerX - 64 - 24, y+3, wifi_icon_allArray[wifi_connected], 24, 24, wifi_colors[wifi_connected]);
 
-        int8_t batCharge = constrain(KOS::getBattery(), 0.0f, 1.0f) * 5;
+        float gb = KOS::getBattery();
+        int batCharge = constrain(int(gb*5.0f), 0, 4);
+        // USBSerial.printf("%f bat_icon: %d\n", gb, batCharge);
         canvas.drawBitmap(centerX + 64, y+3, bat_icons[batCharge], 24, 24, bat_colors[batCharge]);
 
         return headerHeight;
